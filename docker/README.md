@@ -15,68 +15,57 @@ Docker configuration for running e3nn on NVIDIA DGX Spark with Blackwell GPU (sm
 docker run --rm --gpus all -it e3nn-blackwell:latest bash
 ```
 
-## What This Does
-
-The DGX Spark uses NVIDIA's Blackwell architecture (GB10, sm_121) which requires special handling:
-
-1. **Triton Nightly**: NGC's bundled Triton is too old for sm_121. We install Triton nightly from PyTorch's cu128 index.
-
-2. **TORCH_CUDA_ARCH_LIST**: Set to `12.0` to avoid sm_121 parsing bugs in some CUDA tools.
-
 ## Configuration
 
 | Component | Version |
 |-----------|---------|
-| Base Image | `nvcr.io/nvidia/pytorch:25.01-py3` |
-| CUDA | 12.8 |
-| PyTorch | 2.6.0 |
+| Base Image | `nvcr.io/nvidia/pytorch:25.11-py3` |
+| CUDA | 13.0 |
+| PyTorch | 2.10 |
 | e3nn | 0.5.9 |
-| Triton | Nightly (cu128) |
+| Triton | Stock PyPI |
+
+## Environment Variables
+
+The build script supports customization via environment variables:
+
+```bash
+# Use a different base image
+BASE_IMAGE=nvcr.io/nvidia/pytorch:25.11-py3 ./build.sh
+
+# Custom image name/tag
+IMAGE_NAME=my-e3nn IMAGE_TAG=v1.0 ./build.sh
+```
 
 ## Test Results
 
-All core e3nn functionality works on Blackwell:
+All core e3nn functionality works on Blackwell (CUDA 13.0):
 
 | Test | Status |
 |------|--------|
 | Spherical Harmonics (GPU) | ✅ |
 | Tensor Product (GPU) | ✅ |
 | Linear Layer (GPU) | ✅ |
-| Pytest suite | 219/220 passed |
+| Full pytest suite | 1324 passed |
 
-The single failing test (`test_input_weights_jit`) is a `torch.compile` edge case with dynamic weights—see details below.
+## Technical Notes
 
-## Failing Test: `test_input_weights_jit`
+### Blackwell Architecture
 
-**Location:** `tests/o3/tensor_product_test.py:368`
+The DGX Spark uses NVIDIA's Blackwell architecture (GB10, sm_120/sm_121):
 
-**Root Cause:** The test uses `torch.compile` with TorchInductor backend to compile a `FullyConnectedTensorProduct` with dynamic input weights. The Inductor backend generates Triton kernels, and some edge cases with dynamic weight shapes aren't fully optimized for sm_121 (Blackwell) yet.
+1. **CUDA 13.0**: Native nvrtc support for sm_120/sm_121 - no workarounds needed.
+2. **Stock Triton**: PyPI Triton works out of the box with CUDA 13.0.
+3. **TORCH_CUDA_ARCH_LIST**: Set to `12.0` to avoid sm_121 parsing edge cases.
 
-**Error Chain:**
-```
-test_input_weights_jit → assert_torch_compile() → torch.compile(inductor) → Triton kernel generation fails
-```
+### BuildKit
 
-**Fix:** Set e3nn to use `script` or `eager` mode instead of `inductor`:
-
-```python
-import e3nn
-
-# Option 1: Use TorchScript (recommended - still fast, fully compatible)
-e3nn.set_optimization_defaults(jit_mode="script")
-
-# Option 2: Use eager mode (no JIT, always works)
-e3nn.set_optimization_defaults(jit_mode="eager")
-```
-
-**Impact:** This only affects code that explicitly uses `torch.compile` with `inductor` mode on tensor products with dynamic input weights. Normal e3nn usage is unaffected.
-
-**Expected Resolution:** This will be fixed as PyTorch's Inductor backend matures for Blackwell. Monitor PyTorch releases for updates.
+The build script uses Docker BuildKit for:
+- Parallel layer builds
+- Pip cache mounts (faster rebuilds)
+- Better build output
 
 ## Troubleshooting
-
-### "compute_121 is not recognized"
-The Dockerfile sets `TORCH_CUDA_ARCH_LIST="12.0"` to work around this. If you see this error, ensure you're using the built image.
 
 ### Slow first run
 JIT compilation caches are cold on first run. Subsequent runs will be faster.
@@ -92,8 +81,8 @@ e3nn.set_optimization_defaults(jit_mode="eager")  # or "script"
 
 | File | Description |
 |------|-------------|
-| `Dockerfile` | Container with Triton nightly for Blackwell |
-| `build.sh` | Build script |
+| `Dockerfile` | Container with Triton for Blackwell |
+| `build.sh` | Build script with BuildKit and timing |
 | `test.sh` | Test spherical harmonics, tensor products, and pytest |
 
 ## Usage Example
@@ -116,5 +105,4 @@ out = tp(a, b)
 ## References
 
 - [e3nn Documentation](https://docs.e3nn.org/)
-- [OpenFold3-DGX-Spark](https://github.com/adrian-greenneuron/openfold3-DGX-Spark) - Source of Triton fix
 - [NGC PyTorch Container](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/pytorch)

@@ -2,15 +2,25 @@
 # =============================================================================
 # Test e3nn on DGX Spark (Blackwell)
 # =============================================================================
-set -e
+set -euo pipefail
 
-IMAGE_NAME="e3nn-blackwell:latest"
+IMAGE_NAME="${IMAGE_NAME:-e3nn-blackwell}"
+IMAGE_TAG="${IMAGE_TAG:-latest}"
 
 echo "============================================="
 echo "Testing e3nn on Blackwell GPU"
 echo "============================================="
 
-docker run --rm --gpus all --shm-size=8g "$IMAGE_NAME" python -c "
+# Pre-flight GPU check
+if ! nvidia-smi &>/dev/null; then
+    echo "ERROR: nvidia-smi not available. Is the NVIDIA driver installed?"
+    exit 1
+fi
+
+echo "GPU detected: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
+echo ""
+
+docker run --rm --gpus all --shm-size=8g "$IMAGE_NAME:$IMAGE_TAG" python -c "
 import torch
 import e3nn
 from e3nn import o3
@@ -72,8 +82,8 @@ print('=' * 50)
 
 echo ""
 echo "Running pytest (quick subset)..."
-docker run --rm --gpus all --shm-size=8g "$IMAGE_NAME" \
-    pytest tests/o3/tensor_product_test.py -v --tb=short -x -q 2>&1 | head -50
+docker run --rm --gpus all --shm-size=8g "$IMAGE_NAME:$IMAGE_TAG" \
+    pytest tests/o3/tensor_product_test.py -v --tb=short -x -q
 
 echo ""
 echo "============================================="
